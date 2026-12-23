@@ -67,12 +67,17 @@ function roughGeometry(b,w,d){
 }
 function buildScene(reset=true){
  if(fb){fb.heights.clear();if(reset)fbReset(view);return}if(!root)return;clear();let bs=bins(),ps=cfg.platforms.filter(p=>p.zone===zone);if(!bs.length)return;
- let minX=Math.min(...bs.map(b=>b.x),...ps.map(p=>p.x)),minZ=Math.min(...bs.map(b=>b.z),...ps.map(p=>p.z)),maxX=Math.max(...bs.map(b=>b.x+size(b)[0]),...ps.map(p=>p.x+p.w)),maxZ=Math.max(...bs.map(b=>b.z+size(b)[1]),...ps.map(p=>p.z+p.d));center.set((minX+maxX)/2,0,(minZ+maxZ)/2);extent=Math.max(maxX-minX,maxZ-minZ)*.62+2;
+ let minX=Math.min(...bs.map(b=>b.x),...ps.map(p=>p.x)),minZ=Math.min(...bs.map(b=>b.z),...ps.map(p=>p.z)),maxX=Math.max(...bs.map(b=>b.x+size(b)[0]),...ps.map(p=>p.x+p.w)),maxZ=Math.max(...bs.map(b=>b.z+size(b)[1]),...ps.map(p=>p.z+p.d));center.set((minX+maxX)/2,0,(minZ+maxZ)/2);extent=Math.max(maxX-minX,maxZ-minZ)*.62+3;
  // No solid slab across recessed openings. Cut the actual bin footprints out of the ground.
  let shape=new THREE.Shape();shape.moveTo(minX-2,minZ-2);shape.lineTo(maxX+2,minZ-2);shape.lineTo(maxX+2,maxZ+2);shape.lineTo(minX-2,maxZ+2);shape.closePath();
  for(let b of bs.filter(b=>b.pitDepth>.001)){let [w,d]=size(b),h=new THREE.Path;h.moveTo(b.x,b.z);h.lineTo(b.x,b.z+d);h.lineTo(b.x+w,b.z+d);h.lineTo(b.x+w,b.z);h.closePath();shape.holes.push(h)}
  let floor=new THREE.Mesh(new THREE.ShapeGeometry(shape),new THREE.MeshStandardMaterial({color:0x30414a,roughness:1,side:THREE.DoubleSide}));floor.rotation.x=Math.PI/2;root.add(floor);
  const below=new THREE.MeshStandardMaterial({color:0x50585e,roughness:1}),above=new THREE.MeshStandardMaterial({color:0x929b9f,roughness:1}),rim=new THREE.MeshStandardMaterial({color:0xb3bec0,roughness:.85});
+ // Direction is from the Excel plan, not an invented furnace location or scale.
+ let fz=zone==='V'?minZ-1.45:maxZ+1.45,fx=(minX+maxX)/2,dir=zone==='V'?-1:1;
+ let arrow=new THREE.ArrowHelper(new THREE.Vector3(0,0,dir),new THREE.Vector3(fx,.09,fz-dir*.7),1.1,0xffc96f,.4,.3);root.add(arrow);
+ let fl=document.createElement('div');fl.className='binlabel facility';fl.textContent='炉台作业平台方向 '+(zone==='V'?'↑':'↓');$('labels').append(fl);labels.set('furnace',{el:fl,point:new THREE.Vector3(fx,.15,fz+dir*.55)});
+ if(zone==='H'){let al=document.createElement('div');al.className='binlabel facility';al.textContent='叉车通道';$('labels').append(al);labels.set('forklift',{el:al,point:new THREE.Vector3(minX-1.1,.12,center.z)})}
  for(let p of ps){box(p.w,.10,p.d,p.x+p.w/2,.05,p.z+p.d/2,mats.platform);let el=document.createElement('div');el.className='binlabel';el.textContent=p.name;$('labels').append(el);labels.set('p'+labels.size,{el,point:new THREE.Vector3(p.x+p.w/2,.15,p.z+p.d/2)})}
  for(let b of bs){let [w,d]=size(b),x=b.x+w/2,z=b.z+d/2,T=.18,base=-b.pitDepth,front=cutaway;
  let outline=box(w,.09,d,x,base-.045,z,new THREE.MeshStandardMaterial({color:0x36535f}),b.id);
@@ -82,11 +87,12 @@ function buildScene(reset=true){
  let fill=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.9,metalness:.14,side:THREE.DoubleSide}),pile=new THREE.Mesh(roughGeometry(b,Math.max(.05,w-.40),Math.max(.05,d-.40)),fill);pile.userData.id=b.id;pile.scale.y=Math.max(b.height,.001);pile.position.set(x,base+.04,z);root.add(pile);
  let geo=new THREE.EdgesGeometry(new THREE.BoxGeometry(w,.03,d)),edges=new THREE.LineSegments(geo,new THREE.LineBasicMaterial({color:0x91bdc5,transparent:true,opacity:.65}));edges.position.set(x,.04,z);root.add(edges);
  const indicator=box(w,.05,.13,x,.07,b.z+d+.025,new THREE.MeshStandardMaterial({color:colors[b.category]}),b.id);
- let el=document.createElement('div');el.className='binlabel';$('labels').append(el);labels.set(b.id,{el,point:new THREE.Vector3(x,Math.max(b.height-base*-1,b.aboveWall)+.25,z)});objects.set(b.id,{pile,outline,indicator,edges});updatePile(b)
+ let el=document.createElement('div');el.className='binlabel';el.title=b.name;$('labels').append(el);labels.set(b.id,{el,point:new THREE.Vector3(x,Math.max(b.height-base*-1,b.aboveWall)+.25,z)});objects.set(b.id,{pile,outline,indicator,edges});updatePile(b)
  }setHighlight();updateLabels();if(reset)resetCamera(view);else resize();
 }
 function updatePile(b){let o=objects.get(b.id);if(!o)return;let [st,cl]=state(b);o.indicator.material.color.setHex(cl==='high'?0xf68180:cl==='low'?0xf7bc65:cl==='empty'?0x8795a1:0x45d4cf);let l=labels.get(b.id);if(l)l.point.y=Math.max(b.aboveWall,b.height-b.pitDepth)+.25;}
-function updateLabels(){for(let b of bins()){let l=labels.get(b.id);if(l){l.el.textContent=b.id.replace(/^[VH]-/,'')+' · '+num(calc(b),0)+'t';l.el.classList.toggle('on',selected===b.id)}}}
+function stockLabel(b){return b.id.replace(/^[VH]-/,'')+'#库 · '+num(calc(b),0)+'t'}
+function updateLabels(){for(let b of bins()){let l=labels.get(b.id);if(l){l.el.textContent=stockLabel(b);l.el.classList.toggle('on',selected===b.id)}}}
 function setHighlight(){for(let [id,o] of objects){o.outline.material.color.setHex(id===selected?0x277e7c:0x36535f);o.edges.material.color.setHex(id===selected?0x8dffee:0x9cb8c2);o.edges.material.opacity=id===selected?1:.48}}
 function projectLabels(){if(!renderer||$('dashboard').classList.contains('hidden'))return;const r=renderer.domElement.getBoundingClientRect();for(let {el,point} of labels.values()){let p=point.clone().project(camera);el.style.left=(p.x*.5+.5)*r.width+'px';el.style.top=(-p.y*.5+.5)*r.height+'px';el.style.visibility=p.z<-1||p.z>1?'hidden':'visible'}}
 function resize(){if(!renderer)return;let r=$('stage').getBoundingClientRect();if(r.width<1||r.height<1)return;let ar=r.width/r.height;let span=extent/Math.max(ar,1); camera.left=-span*ar;camera.right=span*ar;camera.top=span;camera.bottom=-span;camera.updateProjectionMatrix();renderer.setSize(r.width,r.height,false)}
@@ -109,7 +115,7 @@ function fallbackStart(){
 function pointIn(x,y,p){let yes=false;for(let i=0,j=p.length-1;i<p.length;j=i++){if((p[i][1]>y)!==(p[j][1]>y)&&x<(p[j][0]-p[i][0])*(y-p[i][1])/(p[j][1]-p[i][1])+p[i][0])yes=!yes}return yes}
 function fbReset(v){if(!fb)return;fb.yaw=v==='top'?0:-.28;fb.pitch=v==='top'?Math.PI/2:.65;fb.zoom=1;fb.panX=fb.panY=0}
 function fbDraw(){let {canvas,c,yaw,pitch,zoom,panX,panY}=fb,bs=bins(),ps=cfg.platforms.filter(p=>p.zone===zone);if(!bs.length)return;let rr=canvas.getBoundingClientRect();if(rr.width<1||rr.height<1)return;let W=rr.width,H=rr.height,dp=Math.min(devicePixelRatio,2);if(canvas.width!==Math.round(W*dp)||canvas.height!==Math.round(H*dp)){canvas.width=Math.round(W*dp);canvas.height=Math.round(H*dp)}c.setTransform(dp,0,0,dp,0,0);c.clearRect(0,0,W,H);
- let minX=Math.min(...bs.map(b=>b.x),...ps.map(p=>p.x))-1.1,maxX=Math.max(...bs.map(b=>b.x+size(b)[0]),...ps.map(p=>p.x+p.w))+1.1,minZ=Math.min(...bs.map(b=>b.z),...ps.map(p=>p.z))-1.1,maxZ=Math.max(...bs.map(b=>b.z+size(b)[1]),...ps.map(p=>p.z+p.d))+1.1,cx=(minX+maxX)/2,cz=(minZ+maxZ)/2;
+ let minX=Math.min(...bs.map(b=>b.x),...ps.map(p=>p.x))-(zone==='H'?3.2:1.6),maxX=Math.max(...bs.map(b=>b.x+size(b)[0]),...ps.map(p=>p.x+p.w))+1.1,minZ=Math.min(...bs.map(b=>b.z),...ps.map(p=>p.z))-(zone==='V'?3.1:1.4),maxZ=Math.max(...bs.map(b=>b.z+size(b)[1]),...ps.map(p=>p.z+p.d))+(zone==='H'?3.1:1.4),cx=(minX+maxX)/2,cz=(minZ+maxZ)/2;
  let cs=Math.cos(yaw),sn=Math.sin(yaw),sp=Math.sin(pitch),cp=Math.cos(pitch);function raw(x,y,z){x-=cx;z-=cz;let u=x*cs-z*sn,v=x*sn+z*cs;return[u,v*sp-y*cp,v*cp+y*sp]}
  let corners=[raw(minX,0,minZ),raw(maxX,0,minZ),raw(maxX,0,maxZ),raw(minX,0,maxZ)],height=Math.max(...bs.map(b=>Math.max(b.aboveWall,b.height-b.pitDepth)))+Math.max(...bs.map(b=>b.pitDepth));
  let sx=Math.max(...corners.map(p=>p[0]))-Math.min(...corners.map(p=>p[0])),sy=Math.max(...corners.map(p=>p[1]))-Math.min(...corners.map(p=>p[1]))+height*cp;
@@ -144,7 +150,12 @@ function fbDraw(){let {canvas,c,yaw,pitch,zoom,panX,panY}=fb,bs=bins(),ps=cfg.pl
  faces.sort((a,b)=>a.depth-b.depth);for(let f of faces){poly(f.pts,f.fill,f.stroke,.55);fb.hit.push({id:f.id,poly:f.pts})}
  // Zero-elevation outline separates a sunken bin from the surrounding apron.
  for(let {b,hole} of tagList)if(b.pitDepth>.01){c.setLineDash([3,3]);poly(hole,null,'#d5a858',.9);c.setLineDash([])}
- for(let {b,label} of tagList){let t=b.id.replace(/^[VH]-/,'')+' · '+num(calc(b),0)+'t',fs=W<600?9:11;c.font='600 '+fs+'px system-ui';let wid=c.measureText(t).width+10,x=label[0],y=label[1];c.fillStyle=b.id===selected?'#0e645f':'#0b1926e8';c.fillRect(x-wid/2,y-16,wid,17);c.strokeStyle=b.id===selected?'#78fbe4':'#66818e';c.strokeRect(x-wid/2,y-16,wid,17);c.fillStyle='#e7f3f5';c.fillText(t,x,y-4)}
+ // Furnace direction and forklift aisle are diagram annotations (not surveyed geometry).
+ let actualMinZ=Math.min(...bs.map(b=>b.z)),actualMaxZ=Math.max(...bs.map(b=>b.z+size(b)[1])),furnDir=zone==='V'?-1:1,furnZ=zone==='V'?actualMinZ-1.9:actualMaxZ+1.9;
+ let ap=proj(cx,0,furnZ-furnDir*.75),bp=proj(cx,0,furnZ+furnDir*.40),ang=Math.atan2(bp[1]-ap[1],bp[0]-ap[0]);c.strokeStyle='#f7c46b';c.lineWidth=2.4;c.beginPath();c.moveTo(ap[0],ap[1]);c.lineTo(bp[0],bp[1]);c.stroke();poly([bp,[bp[0]-11*Math.cos(ang-.52),bp[1]-11*Math.sin(ang-.52)],[bp[0]-11*Math.cos(ang+.52),bp[1]-11*Math.sin(ang+.52)]],'#f7c46b',null);
+ function facilityLabel(t,x,y){c.font='600 12px system-ui';let a=c.measureText(t).width+14;c.fillStyle='#102733ed';c.fillRect(x-a/2,y-16,a,20);c.strokeStyle='#e6be77';c.strokeRect(x-a/2,y-16,a,20);c.fillStyle='#f9dca1';c.textAlign='center';c.fillText(t,x,y-2)}
+ let fpos=proj(cx,0,furnZ+furnDir*.95);facilityLabel('炉台作业平台方向',fpos[0],fpos[1]);if(zone==='H'){let ax=Math.min(...bs.map(b=>b.x))-1.8,az=(minZ+maxZ)/2;let apos=proj(ax,0,az);facilityLabel('叉车通道',apos[0],apos[1])}
+ for(let {b,label} of tagList){let t=stockLabel(b),fs=W<600?9:11;c.font='600 '+fs+'px system-ui';let wid=c.measureText(t).width+10,x=label[0],y=label[1];c.fillStyle=b.id===selected?'#0e645f':'#0b1926e8';c.fillRect(x-wid/2,y-16,wid,17);c.strokeStyle=b.id===selected?'#78fbe4':'#66818e';c.strokeRect(x-wid/2,y-16,wid,17);c.fillStyle='#e7f3f5';c.fillText(t,x,y-4)}
  c.fillStyle='#9eb9c4';c.font='11px system-ui';c.textAlign='left';c.fillText('3D 软件渲染 · 无需 WebGL',12,18);
 }
 function shade(hex,m){let v=parseInt(hex.slice(1),16);return 'rgb('+[v>>16,(v>>8)&255,v&255].map(n=>Math.round(n*m)).join(',')+')'}
