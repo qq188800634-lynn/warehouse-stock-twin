@@ -20,16 +20,11 @@ function persist(){try{localStorage.setItem(key,JSON.stringify(cfg));return true
 function toast(t){$('toast').textContent=t;$('toast').classList.remove('hidden');clearTimeout(timer);timer=setTimeout(()=>$('toast').classList.add('hidden'),4500)}
 function bins(){return cfg.bins.filter(b=>b.zone===zone)}
 function current(){return cfg.bins.find(b=>b.id===selected)}
-// Excel drawings have opposing plan directions. Normalize both to face the furnace
-// at the top of the plan; rotate H by 180 degrees (not a mirror), only for rendering.
-function sceneLayout(){
- let bs=bins(),ps=cfg.platforms.filter(p=>p.zone===zone);
- if(zone!=='H'||!bs.length)return {bs,ps};
- let xs=bs.map(b=>[b.x,b.x+size(b)[0]]).concat(ps.map(p=>[p.x,p.x+p.w])),zs=bs.map(b=>[b.z,b.z+size(b)[1]]).concat(ps.map(p=>[p.z,p.z+p.d]));
- let ax=Math.min(...xs.map(p=>p[0]))+Math.max(...xs.map(p=>p[1])),az=Math.min(...zs.map(p=>p[0]))+Math.max(...zs.map(p=>p[1]));
- return {bs:bs.map(b=>({...b,x:ax-b.x-size(b)[0],z:az-b.z-size(b)[1]})),ps:ps.map(p=>({...p,x:ax-p.x-p.w,z:az-p.z-p.d}))};
-}
-
+// The marked plan is authoritative: V furnace on TOP, H furnace on BOTTOM.
+// A camera changes viewpoint, not the stored coordinate system.
+function sceneLayout(){return {bs:bins(),ps:cfg.platforms.filter(p=>p.zone===zone)}}
+function furnaceSide(){return zone==='V'?-1:1}
+function facilityGeom(minX,maxX,minZ,maxZ){const q=cfg.facility?.[zone]||{},w=Number.isFinite(q.platformWidth)?clamp(q.platformWidth,1,5):2.3,h=Number.isFinite(q.platformHeight)?clamp(q.platformHeight,0,4):2,rail=Number.isFinite(q.railHeight)?clamp(q.railHeight,.5,1.5):1.1;return {x:minX,z:furnaceSide()<0?minZ-w:maxZ,w:maxX-minX,d:w,h,rail,edge:furnaceSide()<0?minZ:maxZ}}
 function setZone(z){zone=z;selected=bins()[0]?.id;document.querySelectorAll('.zone').forEach(e=>e.classList.toggle('active',e.dataset.zone===z));buildScene();render();renderAdmin()}
 function select(id){selected=id;render();renderAdmin();setHighlight()}
 function stopSim(){if(sim){clearInterval(sim);sim=null;$('sim').textContent='开始模拟';$('sim').classList.remove('active');}}
@@ -42,10 +37,10 @@ $('demoReset').onclick=()=>{if(!confirm('恢复演示将替换当前浏览器配
 $('full').onclick=()=>{if(document.fullscreenElement)document.exitFullscreen();else $('stage').requestFullscreen?.().catch(()=>toast('当前浏览器不支持全屏'))};
 $('sim').onclick=()=>{if(sim){stopSim();render();return}if(!cfg.demo){toast('真实盘点快照不自动随机修改；请先导出并恢复演示数据');return}$('sim').textContent='停止模拟';$('sim').classList.add('active');sim=setInterval(()=>{const bs=bins();if(!bs.length)return;const b=bs[Math.floor(Math.random()*bs.length)];b.height=+clamp(b.height+(Math.random()-.45)*.7,0,b.wall*1.04).toFixed(2);b.updated='模拟 '+new Date().toLocaleTimeString('zh-CN');updatePile(b);render()},1800);render()};
 function render(){let bs=bins();let t=bs.reduce((a,b)=>a+calc(b),0),cap=bs.reduce((a,b)=>a+capacity(b),0),ext=cfg.extras.filter(e=>e.zone===zone).reduce((a,e)=>a+e.tons,0);$('total').innerHTML=num(t,1)+'<em>t</em>';$('capacity').innerHTML=num(cap,1)+'<em>t</em>';$('percent').innerHTML=(cap?num(t/cap*100,1):'—')+'<em>%</em>';$('warning').innerHTML=bs.filter(b=>state(b)[1]!=='normal').length+'<em> / '+bs.length+' 库</em>';$('extra').innerHTML=num(ext,1)+'<em>t</em>';
- $('sourceTag').textContent=cfg.demo?(sim?'模拟流运行中':'演示数据'):'Excel 导入 · 非实时采集';$('sourceTag').style.color=cfg.demo?'#f7bc65':'#74dacf';$('timestamp').textContent='数据时间：'+(sim?'模拟 '+new Date().toLocaleTimeString('zh-CN'):cfg.snapshot);$('mapCaption').textContent=cfg.demo?'模拟布局 · 平地与下沉仓':'统一炉台朝向 · 地面±0 · 下沉结构待核验';
+ $('sourceTag').textContent=cfg.demo?(sim?'模拟流运行中':'演示数据'):'Excel 导入 · 非实时采集';$('sourceTag').style.color=cfg.demo?'#f7bc65':'#74dacf';$('timestamp').textContent='数据时间：'+(sim?'模拟 '+new Date().toLocaleTimeString('zh-CN'):cfg.snapshot);$('mapCaption').textContent=cfg.demo?'模拟布局 · 平地与下沉仓':'按标注原图方向 · 地面±0 · 下沉结构待核验';
  $('binCount').textContent=bs.length+' 个计量库位';$('rows').innerHTML=bs.map(b=>{let [st,cl]=state(b);return '<tr data-id="'+esc(b.id)+'" class="'+(b.id===selected?'sel':'')+'"><td><b>'+esc(b.id)+'</b></td><td>'+esc(b.name)+'</td><td>'+num(b.height,2)+'</td><td>'+num(calc(b),2)+'</td><td>'+num(capacity(b),1)+'</td><td>'+num(ratio(b),1)+'%</td><td><span class="status '+cl+'">'+st+'</span></td></tr>'}).join('');$('rows').querySelectorAll('tr').forEach(tr=>tr.onclick=()=>select(tr.dataset.id));$('category').innerHTML=cats.map(c=>{let v=bs.filter(b=>b.category===c).reduce((a,b)=>a+calc(b),0),pct=t?v/t*100:0;return '<div class="catline"><div><span><i class="dot" style="background:#'+colors[c].toString(16)+'"></i>'+c+'</span><b>'+num(v,1)+' t · '+num(pct,1)+'%</b></div><div class="bar"><span style="background:#'+colors[c].toString(16)+';width:'+pct+'%"></span></div></div>'}).join('')+(ext?'<div class="notice">另计 '+num(ext,2)+' t，合计 '+num(t+ext,2)+' t。<br>'+cfg.extras.filter(e=>e.zone===zone).map(e=>esc(e.note)).join('<br>')+'</div>':'');
  $('foot').textContent=cfg.source+' ｜ 全部估算仅供盘点，非过磅值；后台参数保存仅在本浏览器。';
- let b=current();if(!b){$('detail').textContent='请选择库位';return}let [st,cl]=state(b),r=ratio(b);$('detail').innerHTML='<small>'+esc(b.id)+' · '+esc(b.category)+'</small><h3>'+esc(b.name)+'</h3><small>物料编号：'+esc(b.material||'未填写')+'</small><div class="statline"><div><small>当前估算库存</small><div class="big">'+num(calc(b),2)+' <small>t</small></div></div><span class="status '+cl+'">'+st+'</span></div><div class="bar"><span style="width:'+clamp(r,0,100)+'%;background:'+(cl==='high'?'#f68180':cl==='low'?'#f7bc65':'#45d4cf')+'"></span></div><div class="statline"><small>标准占用率 '+num(r,1)+'%</small><small>容量 '+num(capacity(b),2)+' t</small></div><div class="kv"><div><small>测得料高</small><b>'+num(b.height,2)+' m</b></div><div><small>地上墙高 / 下沉深度</small><b>'+num(b.aboveWall,2)+' / '+num(b.pitDepth,2)+' m</b></div><div><small>尺寸（长 × 宽）</small><b>'+num(b.length,2)+' × '+num(b.width,2)+'</b></div><div><small>堆积密度</small><b>'+num(b.density,0)+' kg/m³</b></div><div><small>满库标准高度</small><b>'+num(b.capacityHeight,2)+' m</b></div><div><small>修正吨数</small><b>'+num(b.adjustment,2)+' t</b></div></div>'+sectionDiagram(b)+'<div class="formula">'+num(b.length,2)+' × '+num(b.width,2)+' × '+num(b.height,2)+' × '+num(b.density,0)+' × '+num(b.factor,2)+' / 1000 '+(b.adjustment>=0?'+ ':'− ')+num(Math.abs(b.adjustment),2)+' = '+num(calc(b),2)+' t</div>'+(b.note?'<div class="notice">'+esc(b.note)+'</div>':'')+'<p class="muted" style="margin-top:9px">更新时间：'+esc(b.updated)+'</p><button class="primary detailbutton" id="edit">调整该库位参数</button>';$('edit').onclick=()=>showTab(true);updateLabels();
+ let b=current();if(!b){$('detail').textContent='请选择库位';return}let [st,cl]=state(b),r=ratio(b);$('detail').innerHTML='<small>'+esc(b.id)+' · '+esc(b.category)+'</small><h3>'+esc(b.name)+'</h3><small>物料编号：'+esc(b.material||'未填写')+'</small><div class="statline"><div><small>当前估算库存</small><div class="big">'+num(calc(b),2)+' <small>t</small></div></div><span class="status '+cl+'">'+st+'</span></div><div class="bar"><span style="width:'+clamp(r,0,100)+'%;background:'+(cl==='high'?'#f68180':cl==='low'?'#f7bc65':'#45d4cf')+'"></span></div><div class="statline"><small>标准占用率 '+num(r,1)+'%</small><small>容量 '+num(capacity(b),2)+' t</small></div><div class="kv"><div><small>测得料高</small><b>'+num(b.height,2)+' m</b></div><div><small>地上墙高 / 下沉深度</small><b>'+num(b.aboveWall,2)+' / '+num(b.pitDepth,2)+' m</b></div><div><small>尺寸（长 × 宽）</small><b>'+num(b.length,2)+' × '+num(b.width,2)+'</b></div><div><small>堆积密度</small><b>'+num(b.density,0)+' kg/m³</b></div><div><small>满库标准高度</small><b>'+num(b.capacityHeight,2)+' m</b></div><div><small>修正吨数</small><b>'+num(b.adjustment,2)+' t</b></div></div>'+sectionDiagram(b)+'<div class="formula">'+num(b.length,2)+' × '+num(b.width,2)+' × '+num(b.height,2)+' × '+num(b.density,0)+' × '+num(b.factor,2)+' / 1000 '+(b.adjustment>=0?'+ ':'− ')+num(Math.abs(b.adjustment),2)+' = '+num(calc(b),2)+' t</div>'+(b.note?'<div class="notice">'+esc(b.note)+'</div>':'')+(planName(b)?'<div class="notice">原图标注：'+esc(planName(b))+'（盘点物料以实际台账为准）</div>':'')+'<p class="muted" style="margin-top:9px">更新时间：'+esc(b.updated)+'</p><button class="primary detailbutton" id="edit">调整该库位参数</button>';$('edit').onclick=()=>showTab(true);updateLabels();if(view==='plan')renderPlan();
 }
 const fields=[['name','物料名称','text'],['material','物料编号','text'],['category','材料分类','select'],['length','库长（m）',.01],['width','库宽（m）',.01],['height','测得平均料高（m）',.01],['aboveWall','地上挡墙高度（m）',.01],['pitDepth','地面以下深度（m）',.01],['capacityHeight','满库标准高度（m）',.01],['density','堆积密度（kg/m³）',1],['factor','形状系数（0–1）',.01],['adjustment','修正吨数（t，可负）',.01],['low','低库存阈值（%）',1],['high','高库存阈值（%）',1],['x','原平面图 X（m）',.01],['z','原平面图 Z（m）',.01],['rotate','方向','rotate'],['note','核对备注','text']];
 function renderAdmin(){let q=$('search').value.trim().toLowerCase();$('binList').innerHTML=bins().filter(b=>(b.id+b.name+b.material).toLowerCase().includes(q)).map(b=>'<button data-id="'+esc(b.id)+'" class="'+(b.id===selected?'active':'')+'">'+esc(b.id)+'　'+esc(b.name)+'</button>').join('');$('binList').querySelectorAll('button').forEach(n=>n.onclick=()=>select(n.dataset.id));let b=current();if(!b){$('fields').innerHTML='该车间暂无库位';return}$('formTitle').textContent=b.id+' · 库位参数';$('fields').innerHTML=fields.map(([k,label,type])=>'<label>'+label+(type==='select'?'<select name="'+k+'">'+cats.map(c=>'<option '+(b[k]===c?'selected':'')+'>'+c+'</option>').join('')+'</select>':type==='rotate'?'<select name="'+k+'"><option value="false">纵向</option><option value="true" '+(b.rotate?'selected':'')+'>横向</option></select>':'<input name="'+k+'" type="'+(typeof type==='number'?'number':'text')+'" '+(typeof type==='number'?'required step="'+type+'"':'maxlength="160"')+' value="'+esc(b[k])+'">')+'</label>').join('');previewForm()}
@@ -59,16 +54,16 @@ const mats={floor:new THREE.MeshStandardMaterial({color:0x273b48,roughness:.95})
 function box(w,h,d,x,y,z,mat,id){let m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);m.position.set(x,y,z);if(id)m.userData.id=id;root.add(m);return m}
 function clear(){if(!root)return;while(root.children.length){let o=root.children[0];root.remove(o);o.traverse(c=>{if(c.geometry)c.geometry.dispose();if(c.material&&!Object.values(mats).includes(c.material))c.material.dispose?.()})}objects.clear();labels.clear();$('labels').innerHTML=''}
 // Top surface is an illustrative irregular height field around the measured mean.
-const materialTones={'生铁':0x89929a,'废钢':0x9c8066,'铁屑':0x778b95,'回炉料':0x7e7e83};
+const materialTones={'生铁':0x50575b,'废钢':0x69615a,'铁屑':0x41494e,'回炉料':0x5b5d61};
 function roughGrid(b,n=7){
  let seed=Array.from(b.id).reduce((v,ch)=>(v*31+ch.charCodeAt(0))>>>0,123);
  function rand(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
- let g=Array.from({length:n+1},(_,i)=>Array.from({length:n+1},(_,j)=>{let edge=i===0||j===0||i===n||j===n;let hump=Math.sin(Math.PI*i/n)*Math.sin(Math.PI*j/n);return (edge?.79:.88)+.23*hump+(rand()-.5)*.24}));
+ let g=Array.from({length:n+1},(_,i)=>Array.from({length:n+1},(_,j)=>{let edge=i===0||j===0||i===n||j===n;let hump=Math.sin(Math.PI*i/n)*Math.sin(Math.PI*j/n);return (edge?.66:.87)+.36*hump+(rand()-.5)*.35}));
  let sum=0;for(let i=0;i<n;i++)for(let j=0;j<n;j++)sum+=(2*g[i][j]+g[i+1][j]+g[i][j+1]+2*g[i+1][j+1])/6;
  let avg=sum/(n*n);return g.map(row=>row.map(v=>v/avg))
 }
 function roughGeometry(b,w,d){
- let n=7,g=roughGrid(b,n),positions=[],cols=[],base=new THREE.Color(materialTones[b.category]);function pt(i,j){return[-w/2+i*w/n,g[i][j],-d/2+j*d/n]}
+ let n=12,g=roughGrid(b,n),positions=[],cols=[],base=new THREE.Color(materialTones[b.category]);function pt(i,j){return[-w/2+i*w/n,g[i][j],-d/2+j*d/n]}
  function tri(a,b,c,shade){positions.push(...a,...b,...c);let co=base.clone().multiplyScalar(shade);for(let i=0;i<3;i++)cols.push(co.r,co.g,co.b)}
  for(let i=0;i<n;i++)for(let j=0;j<n;j++){let a=pt(i,j),v=pt(i+1,j),c=pt(i+1,j+1),d0=pt(i,j+1);let k=.78+((i*13+j*17)%11)/30;tri(a,c,v,k);tri(a,d0,c,k+.10)}
  function side(a,b){let v=[a[0],0,a[2]],w=[b[0],0,b[2]];tri(v,b,a,.61);tri(v,w,b,.70)}
@@ -77,21 +72,25 @@ function roughGeometry(b,w,d){
 }
 function buildScene(reset=true){
  if(fb){fb.heights.clear();if(reset)fbReset(view);return}if(!root)return;clear();let {bs,ps}=sceneLayout();if(!bs.length)return;
- let minX=Math.min(...bs.map(b=>b.x),...ps.map(p=>p.x)),minZ=Math.min(...bs.map(b=>b.z),...ps.map(p=>p.z)),maxX=Math.max(...bs.map(b=>b.x+size(b)[0]),...ps.map(p=>p.x+p.w)),maxZ=Math.max(...bs.map(b=>b.z+size(b)[1]),...ps.map(p=>p.z+p.d));center.set((minX+maxX)/2,0,(minZ+maxZ)/2);extent=Math.max(maxX-minX,maxZ-minZ)*.62+3;
+ let minX=Math.min(...bs.map(b=>b.x),...ps.map(p=>p.x)),minZ=Math.min(...bs.map(b=>b.z),...ps.map(p=>p.z)),maxX=Math.max(...bs.map(b=>b.x+size(b)[0]),...ps.map(p=>p.x+p.w)),maxZ=Math.max(...bs.map(b=>b.z+size(b)[1]),...ps.map(p=>p.z+p.d));center.set((minX+maxX)/2,0,(minZ+maxZ)/2);extent=Math.max(maxX-minX,maxZ-minZ)*.64+4;
  // No solid slab across recessed openings. Cut the actual bin footprints out of the ground.
  let shape=new THREE.Shape();shape.moveTo(minX-2,minZ-2);shape.lineTo(maxX+2,minZ-2);shape.lineTo(maxX+2,maxZ+2);shape.lineTo(minX-2,maxZ+2);shape.closePath();
  for(let b of bs.filter(b=>b.pitDepth>.001)){let [w,d]=size(b),h=new THREE.Path;h.moveTo(b.x,b.z);h.lineTo(b.x,b.z+d);h.lineTo(b.x+w,b.z+d);h.lineTo(b.x+w,b.z);h.closePath();shape.holes.push(h)}
  let floor=new THREE.Mesh(new THREE.ShapeGeometry(shape),new THREE.MeshStandardMaterial({color:0x30414a,roughness:1,side:THREE.DoubleSide}));floor.rotation.x=Math.PI/2;root.add(floor);
- const below=new THREE.MeshStandardMaterial({color:0x50585e,roughness:1}),above=new THREE.MeshStandardMaterial({color:0x929b9f,roughness:1}),rim=new THREE.MeshStandardMaterial({color:0xb3bec0,roughness:.85});
- // Direction is from the Excel plan, not an invented furnace location or scale.
- let fz=minZ-1.45,fx=(minX+maxX)/2,dir=-1;
- let arrow=new THREE.ArrowHelper(new THREE.Vector3(0,0,dir),new THREE.Vector3(fx,.09,fz-dir*.7),1.1,0xffc96f,.4,.3);root.add(arrow);
- let fl=document.createElement('div');fl.className='binlabel facility';fl.textContent='炉台作业平台方向 ↑';$('labels').append(fl);labels.set('furnace',{el:fl,point:new THREE.Vector3(fx,.15,fz+dir*.55)});
- if(zone==='H'){let al=document.createElement('div');al.className='binlabel facility';al.textContent='叉车通道';$('labels').append(al);labels.set('forklift',{el:al,point:new THREE.Vector3(maxX+1.1,.12,center.z)})}
+ const below=new THREE.MeshStandardMaterial({color:0x63655f,roughness:1}),above=new THREE.MeshStandardMaterial({color:0xa9aaa6,roughness:1}),rim=new THREE.MeshStandardMaterial({color:0xb3bec0,roughness:.85});
+ // Physical-looking continuous furnace operating deck; dimensions tentative.
+ let f=facilityGeom(minX,maxX,minZ,maxZ),fx=f.x+f.w/2,fz=f.z+f.d/2;
+ const deckMat=new THREE.MeshStandardMaterial({color:0x777a76,roughness:.95}),railMat=new THREE.MeshStandardMaterial({color:0xb79c58,roughness:.65,metalness:.25});
+ box(f.w,.26,f.d,fx,f.h-.13,fz,deckMat);
+ if(f.h>.2)for(let xx=f.x+.55;xx<f.x+f.w;xx+=5.6){box(.30,f.h,.30,xx,f.h/2,fz,deckMat)}
+ for(let xx=f.x+.12;xx<=f.x+f.w;xx+=1.8)box(.075,f.rail,.075,xx,f.h+f.rail/2,f.edge,railMat);
+ for(let h0 of [f.rail*.50,f.rail])box(f.w,.065,.065,fx,f.h+h0,f.edge,railMat);
+ let fl=document.createElement('div');fl.className='binlabel facility';fl.textContent='炉台作业平台 · 位置已核，尺寸示意';$('labels').append(fl);labels.set('furnace',{el:fl,point:new THREE.Vector3(fx,f.h+f.rail+.25,fz)});
+ if(zone==='H'){let al=document.createElement('div');al.className='binlabel facility';al.textContent='叉车通道';$('labels').append(al);labels.set('forklift',{el:al,point:new THREE.Vector3(minX-1.1,.12,center.z)})}
  for(let p of ps){box(p.w,.10,p.d,p.x+p.w/2,.05,p.z+p.d/2,mats.platform);let el=document.createElement('div');el.className='binlabel';el.textContent=p.name;$('labels').append(el);labels.set('p'+labels.size,{el,point:new THREE.Vector3(p.x+p.w/2,.15,p.z+p.d/2)})}
  for(let b of bs){let [w,d]=size(b),x=b.x+w/2,z=b.z+d/2,T=.18,base=-b.pitDepth,front=cutaway;
  let outline=box(w,.09,d,x,base-.045,z,new THREE.MeshStandardMaterial({color:0x36535f}),b.id);
- let wallSpecs=[[w,T,x,b.z+T/2,false],[T,d,b.x+T/2,z,false],[T,d,b.x+w-T/2,z,true],[w,T,x,b.z+d-T/2,true]];
+ let wallSpecs=[[w,T,x,b.z+T/2,zone==='V'],[T,d,b.x+T/2,z,false],[T,d,b.x+w-T/2,z,true],[w,T,x,b.z+d-T/2,zone==='H']];
  for(let [ww,dd,xx,zz,near] of wallSpecs){let cut=front&&near,lowerH=cut?Math.min(b.pitDepth,.12):b.pitDepth,upperH=cut?(b.pitDepth>.01?0:Math.min(b.aboveWall,.22)):b.aboveWall;
  if(lowerH>.001)box(ww,lowerH,dd,xx,base+lowerH/2,zz,below,b.id);if(upperH>.001)box(ww,upperH,dd,xx,upperH/2,zz,above,b.id);if(!cut)box(ww,.045,dd,xx,b.aboveWall+.02,zz,rim,b.id)}
  let fill=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.9,metalness:.14,side:THREE.DoubleSide}),pile=new THREE.Mesh(roughGeometry(b,Math.max(.05,w-.40),Math.max(.05,d-.40)),fill);pile.userData.id=b.id;pile.scale.y=Math.max(b.height,.001);pile.position.set(x,base+.04,z);root.add(pile);
@@ -106,8 +105,8 @@ function updateLabels(){for(let b of bins()){let l=labels.get(b.id);if(l){l.el.i
 function setHighlight(){for(let [id,o] of objects){o.outline.material.color.setHex(id===selected?0x277e7c:0x36535f);o.edges.material.color.setHex(id===selected?0x8dffee:0x9cb8c2);o.edges.material.opacity=id===selected?1:.48}}
 function projectLabels(){if(!renderer||$('dashboard').classList.contains('hidden'))return;const r=renderer.domElement.getBoundingClientRect();for(let {el,point} of labels.values()){let p=point.clone().project(camera);el.style.left=(p.x*.5+.5)*r.width+'px';el.style.top=(-p.y*.5+.5)*r.height+'px';el.style.visibility=p.z<-1||p.z>1?'hidden':'visible'}}
 function resize(){if(!renderer)return;let r=$('stage').getBoundingClientRect();if(r.width<1||r.height<1)return;let ar=r.width/r.height;let span=extent/Math.max(ar,1); camera.left=-span*ar;camera.right=span*ar;camera.top=span;camera.bottom=-span;camera.updateProjectionMatrix();renderer.setSize(r.width,r.height,false)}
-function resetCamera(v){view=v;if(fb){fbReset(v);$('iso').classList.toggle('active',v==='iso');$('top').classList.toggle('active',v==='top');return}if(!camera)return;camera.zoom=1;camera.position.copy(center).add(v==='top'?new THREE.Vector3(0,extent*2,.001):new THREE.Vector3(extent*.62,extent*1.05,extent*1.32));controls.target.copy(center);controls.update();resize();$('iso').classList.toggle('active',v==='iso');$('top').classList.toggle('active',v==='top')}
-$('iso').onclick=()=>resetCamera('iso');$('top').onclick=()=>{spin=false;$('spin').classList.remove('active');resetCamera('top')};$('spin').onclick=()=>{spin=!spin;if(spin&&view==='top')resetCamera('iso');$('spin').classList.toggle('active',spin);$('spin').textContent=spin?'停止巡航':'自动巡航'};
+function resetCamera(v){view=v;if($('planLayer')){$('planLayer').classList.toggle('hidden',v!=='plan');$('labels').classList.toggle('hidden',v==='plan');$('planMode').classList.toggle('active',v==='plan');if(v==='plan'){$('iso').classList.remove('active');$('top').classList.remove('active');renderPlan();return}}if(fb){fbReset(v);$('iso').classList.toggle('active',v==='iso');$('top').classList.toggle('active',v==='top');return}if(!camera)return;camera.zoom=1;camera.position.copy(center).add(v==='top'?new THREE.Vector3(0,extent*2,.001):new THREE.Vector3(extent*.40,extent*1.12,extent*1.42*furnaceSide()));controls.target.copy(center);controls.update();resize();$('iso').classList.toggle('active',v==='iso');$('top').classList.toggle('active',v==='top')}
+$('iso').onclick=()=>resetCamera('iso');$('top').onclick=()=>{spin=false;$('spin').classList.remove('active');resetCamera('top')};$('spin').onclick=()=>{spin=!spin;if(spin&&view!=='iso')resetCamera('iso');$('spin').classList.toggle('active',spin);$('spin').textContent=spin?'停止巡航':'自动巡航'};
 // Software-rendered orthographic 3D fallback (no WebGL requirement).
 let fb=null;
 function fallbackStart(){
@@ -117,15 +116,15 @@ function fallbackStart(){
  $('no3d').classList.add('hidden');
  canvas.addEventListener('pointerdown',e=>{canvas.setPointerCapture(e.pointerId);fb.drag={x:e.clientX,y:e.clientY,ox:e.clientX,oy:e.clientY,pan:e.button===2||e.shiftKey};});
  canvas.addEventListener('pointermove',e=>{let p=fb.drag;if(!p)return;let dx=e.clientX-p.x,dy=e.clientY-p.y;p.x=e.clientX;p.y=e.clientY;if(p.pan){fb.panX+=dx;fb.panY+=dy}else{if(view==='top'){view='iso';fb.pitch=.65;$('iso').classList.add('active');$('top').classList.remove('active')}fb.yaw+=dx*.009;fb.pitch=clamp(fb.pitch-dy*.006,.25,1.45)}});
- canvas.addEventListener('pointerup',e=>{let p=fb.drag;fb.drag=null;if(!p||Math.hypot(e.clientX-p.ox,e.clientY-p.oy)>5)return;let r=canvas.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;for(let q of fb.hit.slice().reverse()){if(pointIn(x,y,q.poly)){select(q.id);break}}});
+ canvas.addEventListener('pointerup',e=>{let p=fb.drag;fb.drag=null;if(!p||Math.hypot(e.clientX-p.ox,e.clientY-p.oy)>5)return;let r=canvas.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;for(let q of fb.hit.slice().reverse()){if(q.id&&pointIn(x,y,q.poly)){select(q.id);break}}});
  canvas.addEventListener('pointercancel',()=>fb.drag=null);canvas.addEventListener('contextmenu',e=>e.preventDefault());
  canvas.addEventListener('wheel',e=>{e.preventDefault();fb.zoom=clamp(fb.zoom*Math.exp(-e.deltaY*.001),.45,4)},{passive:false});
- function frame(now){requestAnimationFrame(frame);if(!fb||$('dashboard').classList.contains('hidden')||now-fb.last<32)return;fb.last=now;if(spin)fb.yaw+=.008;fbDraw()}requestAnimationFrame(frame);
+ function frame(now){requestAnimationFrame(frame);if(!fb||view==='plan'||$('dashboard').classList.contains('hidden')||now-fb.last<32)return;fb.last=now;if(spin)fb.yaw+=.008;fbDraw()}requestAnimationFrame(frame);
 }
 function pointIn(x,y,p){let yes=false;for(let i=0,j=p.length-1;i<p.length;j=i++){if((p[i][1]>y)!==(p[j][1]>y)&&x<(p[j][0]-p[i][0])*(y-p[i][1])/(p[j][1]-p[i][1])+p[i][0])yes=!yes}return yes}
-function fbReset(v){if(!fb)return;fb.yaw=v==='top'?0:-.28;fb.pitch=v==='top'?Math.PI/2:.65;fb.zoom=1;fb.panX=fb.panY=0}
+function fbReset(v){if(!fb)return;fb.yaw=v==='top'?0:zone==='V'?Math.PI-.23:-.23;fb.pitch=v==='top'?Math.PI/2:.65;fb.zoom=1;fb.panX=fb.panY=0}
 function fbDraw(){let {canvas,c,yaw,pitch,zoom,panX,panY}=fb,{bs,ps}=sceneLayout();if(!bs.length)return;let rr=canvas.getBoundingClientRect();if(rr.width<1||rr.height<1)return;let W=rr.width,H=rr.height,dp=Math.min(devicePixelRatio,2);if(canvas.width!==Math.round(W*dp)||canvas.height!==Math.round(H*dp)){canvas.width=Math.round(W*dp);canvas.height=Math.round(H*dp)}c.setTransform(dp,0,0,dp,0,0);c.clearRect(0,0,W,H);
- let minX=Math.min(...bs.map(b=>b.x),...ps.map(p=>p.x))-1.6,maxX=Math.max(...bs.map(b=>b.x+size(b)[0]),...ps.map(p=>p.x+p.w))+(zone==='H'?3.2:1.6),minZ=Math.min(...bs.map(b=>b.z),...ps.map(p=>p.z))-3.1,maxZ=Math.max(...bs.map(b=>b.z+size(b)[1]),...ps.map(p=>p.z+p.d))+1.4,cx=(minX+maxX)/2,cz=(minZ+maxZ)/2;
+ let minX=Math.min(...bs.map(b=>b.x),...ps.map(p=>p.x))-(zone==='H'?3.2:1.6),maxX=Math.max(...bs.map(b=>b.x+size(b)[0]),...ps.map(p=>p.x+p.w))+1.6,minZ=Math.min(...bs.map(b=>b.z),...ps.map(p=>p.z))-(zone==='V'?4.1:1.4),maxZ=Math.max(...bs.map(b=>b.z+size(b)[1]),...ps.map(p=>p.z+p.d))+(zone==='H'?4.1:1.4),cx=(minX+maxX)/2,cz=(minZ+maxZ)/2;
  let cs=Math.cos(yaw),sn=Math.sin(yaw),sp=Math.sin(pitch),cp=Math.cos(pitch);function raw(x,y,z){x-=cx;z-=cz;let u=x*cs-z*sn,v=x*sn+z*cs;return[u,v*sp-y*cp,v*cp+y*sp]}
  let corners=[raw(minX,0,minZ),raw(maxX,0,minZ),raw(maxX,0,maxZ),raw(minX,0,maxZ)],height=Math.max(...bs.map(b=>Math.max(b.aboveWall,b.height-b.pitDepth)))+Math.max(...bs.map(b=>b.pitDepth));
  let sx=Math.max(...corners.map(p=>p[0]))-Math.min(...corners.map(p=>p[0])),sy=Math.max(...corners.map(p=>p[1]))-Math.min(...corners.map(p=>p[1]))+height*cp;
@@ -139,6 +138,11 @@ function fbDraw(){let {canvas,c,yaw,pitch,zoom,panX,panY}=fb,{bs,ps}=sceneLayout
  c.font='11px system-ui';c.textAlign='center';for(let p of ps){let q=rect(p.x,.02,p.z,p.w,p.d);poly(q,'#4c6470','#80a5ad');let o=proj(p.x+p.w/2,.1,p.z+p.d/2);c.fillStyle='#cedbe2';c.fillText(p.name,o[0],o[1])}
  let faces=[],tagList=[];fb.hit=[];function face(id,pts,fill,stroke){faces.push({id,pts,fill,stroke,depth:pts.reduce((a,b)=>a+b[2],0)/pts.length})}
  function cuboid(id,x,y,z,w,d,h,col){if(h<.002)return;let bot=rect(x,y,z,w,d),top=rect(x,y+h,z,w,d),side1=shade(col,.78),side2=shade(col,.62);for(let i=0;i<4;i++){let j=(i+1)%4;face(id,[bot[i],bot[j],top[j],top[i]],i%2?side1:side2,'#263640')}face(id,top,col,'#a4b4b9')}
+ let fx0=Math.min(...bs.map(b=>b.x),...ps.map(p=>p.x)),fx1=Math.max(...bs.map(b=>b.x+size(b)[0]),...ps.map(p=>p.x+p.w)),fz0=Math.min(...bs.map(b=>b.z),...ps.map(p=>p.z)),fz1=Math.max(...bs.map(b=>b.z+size(b)[1]),...ps.map(p=>p.z+p.d)),deck=facilityGeom(fx0,fx1,fz0,fz1);
+ if(deck.h>.2)for(let xx=deck.x+.42;xx<deck.x+deck.w;xx+=5.6)cuboid(null,xx,0,deck.z+deck.d/2-.15,.30,.30,deck.h,'#686d6c');
+ cuboid(null,deck.x,deck.h-.22,deck.z,deck.w,deck.d,.22,'#888c89');
+ for(let xx=deck.x+.12;xx<=deck.x+deck.w;xx+=1.8)cuboid(null,xx,deck.h,deck.edge-.04,.08,.08,deck.rail,'#ba9d56');
+ for(let h0 of [deck.rail*.50,deck.rail])cuboid(null,deck.x,deck.h+h0-.045,deck.edge-.035,deck.w,.07,.07,'#ba9d56');
  for(let b of bs){
  let [w,d]=size(b),bH=fb.heights.get(b.id)??b.height;bH+=.24*(b.height-bH);fb.heights.set(b.id,bH);
  let col='#'+materialTones[b.category].toString(16),sel=b.id===selected,T=.16,base=-b.pitDepth;
@@ -147,7 +151,7 @@ function fbDraw(){let {canvas,c,yaw,pitch,zoom,panX,panY}=fb,{bs,ps}=sceneLayout
  const frontZ=cs>=0?b.z+d:b.z,frontX=sn>=0?b.x+w:b.x;
  for(let zz of [b.z,b.z+d-T]){let near=cutaway&&Math.abs(zz-frontZ)<.20;let lower=near?Math.min(b.pitDepth,.10):b.pitDepth,upper=near?(b.pitDepth>.01?0:Math.min(.22,b.aboveWall)):b.aboveWall;cuboid(b.id,b.x,base,zz,w,T,lower,'#59646b');cuboid(b.id,b.x,0,zz,w,T,upper,'#9ca4a6')}
  for(let xx of [b.x,b.x+w-T]){let near=cutaway&&Math.abs(xx-frontX)<.20;let lower=near?Math.min(b.pitDepth,.10):b.pitDepth,upper=near?(b.pitDepth>.01?0:Math.min(.22,b.aboveWall)):b.aboveWall;cuboid(b.id,xx,base,b.z,T,d,lower,'#59646b');cuboid(b.id,xx,0,b.z,T,d,upper,'#9ca4a6')}
- if(bH>.015){let n=6,g=roughGrid(b,n),ww=Math.max(.05,w-.40),dd=Math.max(.05,d-.40),px=b.x+.20,pz=b.z+.20;
+ if(bH>.015){let n=10,g=roughGrid(b,n),ww=Math.max(.05,w-.40),dd=Math.max(.05,d-.40),px=b.x+.20,pz=b.z+.20;
   function pt(i,j){return proj(px+i*ww/n,base+.04+g[i][j]*bH,pz+j*dd/n)}
   function bot(i,j){return proj(px+i*ww/n,base+.04,pz+j*dd/n)}
   for(let i=0;i<n;i++)for(let j=0;j<n;j++){let a=pt(i,j),v=pt(i+1,j),q=pt(i+1,j+1),r=pt(i,j+1);let k=.78+((i*13+j*17)%11)/24;
@@ -160,11 +164,9 @@ function fbDraw(){let {canvas,c,yaw,pitch,zoom,panX,panY}=fb,{bs,ps}=sceneLayout
  faces.sort((a,b)=>a.depth-b.depth);for(let f of faces){poly(f.pts,f.fill,f.stroke,.55);fb.hit.push({id:f.id,poly:f.pts})}
  // Zero-elevation outline separates a sunken bin from the surrounding apron.
  for(let {b,hole} of tagList)if(b.pitDepth>.01){c.setLineDash([3,3]);poly(hole,null,'#d5a858',.9);c.setLineDash([])}
- // Furnace direction and forklift aisle are diagram annotations (not surveyed geometry).
- let actualMinZ=Math.min(...bs.map(b=>b.z)),actualMaxZ=Math.max(...bs.map(b=>b.z+size(b)[1])),furnDir=-1,furnZ=actualMinZ-1.9;
- let ap=proj(cx,0,furnZ-furnDir*.75),bp=proj(cx,0,furnZ+furnDir*.40),ang=Math.atan2(bp[1]-ap[1],bp[0]-ap[0]);c.strokeStyle='#f7c46b';c.lineWidth=2.4;c.beginPath();c.moveTo(ap[0],ap[1]);c.lineTo(bp[0],bp[1]);c.stroke();poly([bp,[bp[0]-11*Math.cos(ang-.52),bp[1]-11*Math.sin(ang-.52)],[bp[0]-11*Math.cos(ang+.52),bp[1]-11*Math.sin(ang+.52)]],'#f7c46b',null);
+ // Furnace strip is physically on the annotated side, not merely an arrow.
  function facilityLabel(t,x,y){c.font='600 12px system-ui';let a=c.measureText(t).width+14;c.fillStyle='#102733ed';c.fillRect(x-a/2,y-16,a,20);c.strokeStyle='#e6be77';c.strokeRect(x-a/2,y-16,a,20);c.fillStyle='#f9dca1';c.textAlign='center';c.fillText(t,x,y-2)}
- let fpos=proj(cx,0,furnZ+furnDir*.95);facilityLabel('炉台作业平台方向',fpos[0],fpos[1]);if(zone==='H'){let ax=Math.max(...bs.map(b=>b.x+size(b)[0]))+1.8,az=(minZ+maxZ)/2;let apos=proj(ax,0,az);facilityLabel('叉车通道',apos[0],apos[1])}
+ let fpos=proj(deck.x+deck.w/2,deck.h+deck.rail+.15,deck.z+deck.d/2);facilityLabel('炉台作业平台 · 尺寸示意',fpos[0],fpos[1]);if(zone==='H'){let ax=fx0-1.8,az=(minZ+maxZ)/2;let apos=proj(ax,0,az);facilityLabel('叉车通道',apos[0],apos[1])}
  for(let {b,label} of tagList){let t=b.id.replace(/^[VH]-/,'')+'#库',t2=num(calc(b),0)+'t',fs=W<600?9:10;c.font='600 '+fs+'px system-ui';let wid=Math.max(c.measureText(t).width,c.measureText(t2).width)+7,x=label[0],y=label[1];c.fillStyle=b.id===selected?'#0e645f':'#0b1926ec';c.fillRect(x-wid/2,y-20,wid,25);c.strokeStyle=b.id===selected?'#78fbe4':'#66818e';c.strokeRect(x-wid/2,y-20,wid,25);c.fillStyle='#e7f3f5';c.fillText(t,x,y-9);c.fillStyle='#b9ced7';c.font='400 '+fs+'px system-ui';c.fillText(t2,x,y+2)}
  c.fillStyle='#9eb9c4';c.font='11px system-ui';c.textAlign='left';c.fillText('3D 软件渲染 · 无需 WebGL',12,18);
 }
@@ -186,5 +188,23 @@ function sectionDiagram(b){
  '<div class="muted">基准高 '+num(datum,2)+'m · 测得平均料高 '+num(b.height,2)+'m · 地面以下 '+num(pit,2)+'m</div><p style="color:#f1c88d;font-size:11px;margin-top:5px">'+esc(b.structureStatus)+'</p></div>';
 }
 $('cutaway').onclick=()=>{cutaway=!cutaway;$('cutaway').classList.toggle('active',cutaway);$('cutaway').textContent=cutaway?'剖切墙体':'完整挡墙';buildScene(false)};
+
+function planName(b){return cfg.plan?.[b.zone]?.bins?.find(a=>a.id===b.id)?.name||''}
+function renderPlan(){
+ let layer=$('planLayer');if(!layer)return;let plan=cfg.plan?.[zone];if(!plan||!Array.isArray(plan.bins)||!Array.isArray(plan.areas)||!Number.isFinite(plan.width)||!Number.isFinite(plan.height)){
+   const bs=bins(),z0=Math.min(...bs.map(b=>b.z)),x0=Math.min(...bs.map(b=>b.x)),mx=Math.max(...bs.map(b=>b.x+size(b)[0])),mz=Math.max(...bs.map(b=>b.z+size(b)[1])),f=22,k=900/Math.max(1,mx-x0);
+   plan={width:960,height:(mz-z0)*k+95,version:'尺寸示意（导入现场V3配置查看原图）',bins:bs.map(b=>({id:b.id,name:b.name,x:30+(b.x-x0)*k,y:45+(b.z-z0)*k,w:size(b)[0]*k,h:size(b)[1]*k})),areas:[{id:'furnace',name:'炉台作业平台',x:30,y:zone==='V'?8:45+(mz-z0)*k+3,w:900,h:f}]}
+ }
+ const validRect=a=>a&&[a.x,a.y,a.w,a.h].every(Number.isFinite)&&a.w>0&&a.h>0;
+ let body=plan.areas.filter(validRect).map(a=>'<g><rect x="'+a.x+'" y="'+a.y+'" width="'+a.w+'" height="'+a.h+'" fill="'+(a.id==='furnace'?'#c5d8df':a.id==='forklift'?'#dce5e7':'#e5e8e7')+'" stroke="#53666a" stroke-width="1.5"/><text x="'+(a.x+a.w/2)+'" y="'+(a.y+a.h/2+5)+'" font-size="'+(a.id==='furnace'?17:13)+'" fill="#193c44" text-anchor="middle" font-weight="700">'+esc(a.name)+'</text></g>').join('');
+ for(let a of plan.bins.filter(validRect)){const b=cfg.bins.find(b=>b.id===a.id);if(!b)continue;let width=a.w,fs=Math.min(16,Math.max(10,width/6)),lines=[],word=String(a.name||b.name),per=Math.max(3,Math.floor((width-8)/(fs*.92)));for(let i=0;i<word.length;i+=per)lines.push(word.slice(i,i+per));lines=lines.slice(0,5);
+  let middle=a.y+a.h/2,dy=fs+2,first=middle-(lines.length+1)*dy/2;
+  body+='<g class="plan-bin" tabindex="0" data-bin="'+esc(b.id)+'" role="button" aria-label="'+esc(b.id+' '+word)+'"><title>'+esc(b.id+' '+word+' · '+num(calc(b),2)+'t')+'</title><rect x="'+a.x+'" y="'+a.y+'" width="'+a.w+'" height="'+a.h+'" fill="'+(selected===b.id?'#cce4d7':'#fcfcfa')+'" stroke="'+(selected===b.id?'#087861':'#333e40')+'" stroke-width="'+(selected===b.id?3:1.6)+'"/><text x="'+(a.x+width/2)+'" y="'+first+'" text-anchor="middle" font-size="'+(fs+2)+'" font-weight="750" fill="#163f45">'+esc(b.id.replace(/^[VH]-/,''))+'#</text>'+lines.map((l,i)=>'<text x="'+(a.x+width/2)+'" y="'+(first+(i+1)*dy)+'" text-anchor="middle" font-size="'+fs+'" fill="#293b3c">'+esc(l)+'</text>').join('')+'<text x="'+(a.x+width/2)+'" y="'+(first+(lines.length+1)*dy)+'" text-anchor="middle" font-size="'+fs+'" fill="#087861">'+num(calc(b),1)+'t</text></g>';
+ }
+ layer.innerHTML='<svg role="img" aria-label="炉料堆放平面核对图" viewBox="0 0 '+plan.width+' '+plan.height+'" preserveAspectRatio="xMidYMid meet">'+body+'</svg>';
+ layer.querySelectorAll('[data-bin]').forEach(el=>{el.onclick=()=>select(el.dataset.bin);el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select(el.dataset.bin)}}});
+ $('mapCaption').textContent='原图核对 · '+(zone==='V'?'炉台位于图上方':'炉台位于图下方')+' · '+(plan.version||'');
+}
+$('planMode').onclick=()=>{spin=false;$('spin').classList.remove('active');resetCamera('plan')};
 
 setup();setZone(zone);renderAdmin();
